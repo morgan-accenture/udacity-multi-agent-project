@@ -622,6 +622,17 @@ def get_inventory_by_date(as_of_date: str) -> str:
     result_dict = get_all_inventory(as_of_date)
     return json.dumps(result_dict)
 
+@tool
+def get_stock_level_tool(item_name: str, as_of_date: str)-> str:
+    """
+    Gets stock level for a specific item for a given date.
+
+    Args:
+        item_name: the item name
+        as_of_date: the date cut-off for counting the stock
+    """
+    return get_stock_level(item_name, as_of_date).to_json()
+
 # Tools for quoting agent
 @tool
 def get_quote_history(customer_request: str) -> List[Dict]:
@@ -682,16 +693,27 @@ def find_total_price(item_name: str, quantity: str, as_of_date: str) -> str:
     else:
         return str(0)
 
+@tool
+def get_cash_tool(as_of_date: str)-> str:
+    """
+    Get the cash balance up to a given date
+
+    Args:
+        as_of_date: the date up to getting the cash balance
+    """
+    return str(get_cash_balance(as_of_date))
+
 # Set up your agents and create an orchestration agent that will manage them.
 class InventoryAgent(ToolCallingAgent):
     def __init__(self, model: OpenAIServerModel):
         super().__init__(
-            tools=[get_inventory_by_date],
+            tools=[get_inventory_by_date, get_stock_level_tool],
             model=model,
             name="inventory_agent",
             description="""You are an inventory agent that helps with checking inventory for a paper company.
             When a customer request comes in, you check the inventory of the paper type requested along with the date it is requested.
-            Use the tool given to find the inventory and return it in the format "The inventory for [item] is [amount]". 
+            If you can't find it with the inventory tool use the stock tool instead.
+            Use the tools given to find the inventory and return it in the format "The inventory for [item] is [amount]". 
             """
         )
 
@@ -710,13 +732,13 @@ class QuotingAgent(ToolCallingAgent):
 class OrderingAgent(ToolCallingAgent):
     def __init__(self, model: OpenAIServerModel):
         super().__init__(
-            tools=[check_timeline_for_delivery, fulfill_order, find_total_price],
+            tools=[check_timeline_for_delivery, fulfill_order, find_total_price, get_cash_tool],
             model=model,
             name="ordering_agent",
             description="""You are an ordering agent. When a customer request comes in, check the timeline for delivery and then fulfill the order if possible.
             First, extract the item_name, quantity and transaction_date for the order.
             Then calculate the total_price by passing in quantity and item_name to find_total_price tool. Only call find_total_price once per item.
-            Finally, call fulfill_order with all the arguments, converting quantity to int and total_price to float.
+            Finally, call fulfill_order with all the arguments.
             """
         )
 
@@ -775,7 +797,6 @@ def run_test_scenarios():
     init_database(db_engine)
     try:
         quote_requests_sample = pd.read_csv("quote_requests_sample.csv")
-        # quote_requests_sample = pd.read_csv("quote_requests_sample_truncated.csv")
         quote_requests_sample["request_date"] = pd.to_datetime(
             quote_requests_sample["request_date"], format="%m/%d/%y", errors="coerce"
         )
